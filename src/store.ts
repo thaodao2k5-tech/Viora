@@ -23,6 +23,13 @@ export interface StoreData {
 export const leadStatuses = { new: 'Mới', contacted: 'Đã nhắn', won: 'Đã chốt', closed: 'Đã đóng' } as const;
 export type LeadStatus = keyof typeof leadStatuses;
 
+export interface LeadItem {
+  offerId: string;
+  name: string;
+  unitPrice: number;
+  quantity: number;
+}
+
 export interface Lead extends ConsultationFormData {
   code: string;
   createdAt: string;
@@ -30,6 +37,9 @@ export interface Lead extends ConsultationFormData {
   adminNote: string;
   source: 'contact' | 'product' | 'combo' | 'chatbot';
   dealValue: number | null;
+  discount: number;
+  shippingFee: number;
+  items: LeadItem[];
   history: { from: LeadStatus | null; to: LeadStatus; note: string; at: string }[];
 }
 

@@ -35,6 +35,8 @@ CREATE TABLE dbo.Leads (
     Status         VARCHAR(10)      NOT NULL DEFAULT 'new'
                    CHECK (Status IN ('new','contacted','won','closed')),
     DealValue      INT              NULL CHECK (DealValue >= 0),
+    Discount       INT              NOT NULL CONSTRAINT DF_Leads_Discount DEFAULT 0 CONSTRAINT CK_Leads_Discount_NonNegative CHECK (Discount >= 0),
+    ShippingFee    INT              NOT NULL CONSTRAINT DF_Leads_ShippingFee DEFAULT 0 CONSTRAINT CK_Leads_ShippingFee_NonNegative CHECK (ShippingFee >= 0),
     AdminNote      NVARCHAR(2000)   NOT NULL DEFAULT N'',
     CreatedAt      DATETIME2(0)     NOT NULL DEFAULT SYSUTCDATETIME(),
     UpdatedAt      DATETIME2(0)     NOT NULL DEFAULT SYSUTCDATETIME()
@@ -49,6 +51,7 @@ CREATE TABLE dbo.LeadItems (
     OfferId       VARCHAR(60)   NOT NULL REFERENCES dbo.Offers(OfferId),
     NameSnapshot  NVARCHAR(150) NOT NULL,
     PriceSnapshot INT           NOT NULL,
+    Quantity      INT           NOT NULL CONSTRAINT DF_LeadItems_Quantity DEFAULT 1 CONSTRAINT CK_LeadItems_Quantity_Range CHECK (Quantity BETWEEN 1 AND 100000),
     Position      TINYINT       NOT NULL DEFAULT 0,   -- giữ đúng thứ tự khách chọn
     PRIMARY KEY (LeadId, OfferId)
 );

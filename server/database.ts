@@ -3,7 +3,8 @@ import sql from 'mssql';
 import type { Dashboard, Lead, LeadStatus, Offer, ShopSettings, Stats, StoreData } from '../src/store';
 import type { ConsultationFormData } from '../src/types';
 import { ApiError, catalog } from './validation';
-import type { AnalyticsEvent, LeadSource } from './validation';
+import type { AnalyticsEvent, LeadSource, LeadUpdatePayload } from './validation';
+import { calculateOrderTotals } from '../src/utils/orderPricing';
 
 export interface DbConfig {
   server: string;
@@ -114,30 +115,43 @@ export async function openStore(config: DbConfig, { reset = false } = {}) {
 
   async function leadRows(where = '', params: Params = {}): Promise<Lead[]> {
     const leads = (await query(pool, `SELECT LeadId, Code, FullName, Phone, Email, ContactChannel, Note, Source,
-        Status, DealValue, AdminNote, CreatedAt FROM dbo.Leads ${where} ORDER BY LeadId DESC`, params)).recordset;
+        Status, DealValue, Discount, ShippingFee, AdminNote, CreatedAt FROM dbo.Leads ${where} ORDER BY LeadId DESC`, params)).recordset;
     if (!leads.length) return [];
     const ids = leads.map(row => row.LeadId);
     const idList = ids.join(','); // giá trị nguyên do máy chủ tạo, không đến từ người dùng
-    const items = (await query(pool, `SELECT LeadId, OfferId FROM dbo.LeadItems WHERE LeadId IN (${idList}) ORDER BY LeadId, Position`)).recordset;
+    const items = (await query(pool, `SELECT LeadId, OfferId, NameSnapshot, PriceSnapshot, Quantity FROM dbo.LeadItems WHERE LeadId IN (${idList}) ORDER BY LeadId, Position`)).recordset;
     const events = (await query(pool, `SELECT LeadId, FromStatus, ToStatus, Note, CreatedAt FROM dbo.LeadEvents WHERE LeadId IN (${idList}) ORDER BY EventId`)).recordset;
-    return leads.map(row => ({
-      code: row.Code,
-      fullName: row.FullName,
-      phone: row.Phone,
-      email: row.Email,
-      interestedProducts: items.filter(item => item.LeadId === row.LeadId).map(item => item.OfferId),
-      contactChannel: row.ContactChannel,
-      note: row.Note,
-      agreedToPolicy: true,
-      source: row.Source,
-      createdAt: iso(row.CreatedAt),
-      status: row.Status,
-      dealValue: row.DealValue,
-      adminNote: row.AdminNote,
-      history: events.filter(event => event.LeadId === row.LeadId).map(event => ({
-        from: event.FromStatus, to: event.ToStatus, note: event.Note, at: iso(event.CreatedAt),
-      })),
-    }));
+    return leads.map(row => {
+      const leadItems = items
+        .filter(item => item.LeadId === row.LeadId)
+        .map(item => ({
+          offerId: String(item.OfferId),
+          name: String(item.NameSnapshot),
+          unitPrice: Number(item.PriceSnapshot),
+          quantity: Number(item.Quantity),
+        }));
+      return {
+        code: row.Code,
+        fullName: row.FullName,
+        phone: row.Phone,
+        email: row.Email,
+        interestedProducts: leadItems.map(item => item.offerId),
+        items: leadItems,
+        contactChannel: row.ContactChannel,
+        note: row.Note,
+        agreedToPolicy: true,
+        source: row.Source,
+        createdAt: iso(row.CreatedAt),
+        status: row.Status,
+        dealValue: row.DealValue,
+        discount: Number(row.Discount ?? 0),
+        shippingFee: Number(row.ShippingFee ?? 0),
+        adminNote: row.AdminNote,
+        history: events.filter(event => event.LeadId === row.LeadId).map(event => ({
+          from: event.FromStatus, to: event.ToStatus, note: event.Note, at: iso(event.CreatedAt),
+        })),
+      };
+    });
   }
 
   async function stats(): Promise<Stats> {
@@ -201,8 +215,8 @@ export async function openStore(config: DbConfig, { reset = false } = {}) {
         const leadId = inserted.recordset[0].LeadId as number;
         const ids = customer.interestedProducts.filter(id => id !== 'unknown');
         for (const [position, id] of ids.entries()) {
-          await query(tx, `INSERT dbo.LeadItems (LeadId, OfferId, NameSnapshot, PriceSnapshot, Position)
-            SELECT @lead, OfferId, @name, Price, @position FROM dbo.Offers WHERE OfferId = @offer`, {
+          await query(tx, `INSERT dbo.LeadItems (LeadId, OfferId, NameSnapshot, PriceSnapshot, Quantity, Position)
+            SELECT @lead, OfferId, @name, Price, 1, @position FROM dbo.Offers WHERE OfferId = @offer`, {
             lead: [sql.Int, leadId], offer: [VarChar(60), id], name: [NVarChar(150), catalog.get(id)!.name],
             position: [sql.TinyInt, position],
           });
@@ -221,20 +235,92 @@ export async function openStore(config: DbConfig, { reset = false } = {}) {
     return { code };
   }
 
-  async function updateLead(code: string, { status, adminNote, dealValue }:
-    { status: LeadStatus; adminNote?: string; dealValue?: number | null }) {
+  async function updateLead(code: string, { status, adminNote, dealValue, items, discount, shippingFee }: LeadUpdatePayload) {
     await transaction(async tx => {
-      const row = (await query(tx, 'SELECT LeadId, Status FROM dbo.Leads WITH (UPDLOCK, ROWLOCK) WHERE Code = @code',
+      const row = (await query(tx, `SELECT LeadId, Status, Discount, ShippingFee
+        FROM dbo.Leads WITH (UPDLOCK, ROWLOCK) WHERE Code = @code`,
         { code: [VarChar(20), code] })).recordset[0];
       if (!row) throw new ApiError(404, 'Không tìm thấy yêu cầu tư vấn.');
-      await query(tx, `UPDATE dbo.Leads SET Status = @status,
-          AdminNote = CASE WHEN @hasNote = 1 THEN @note ELSE AdminNote END,
-          DealValue = CASE WHEN @hasDeal = 1 THEN @deal ELSE DealValue END,
-          UpdatedAt = SYSUTCDATETIME() WHERE LeadId = @id`, {
-        id: [sql.Int, row.LeadId], status: [VarChar(10), status],
-        hasNote: [sql.Bit, adminNote !== undefined], note: [NVarChar(2000), adminNote ?? ''],
-        hasDeal: [sql.Bit, dealValue !== undefined], deal: [sql.Int, dealValue ?? null],
-      });
+
+      const hasOrderPayload = items !== undefined || discount !== undefined || shippingFee !== undefined;
+      if (hasOrderPayload) {
+        const existingItems = (await query(tx, `SELECT OfferId, NameSnapshot, PriceSnapshot, Quantity
+          FROM dbo.LeadItems WHERE LeadId = @id ORDER BY Position`, { id: [sql.Int, row.LeadId] })).recordset;
+        const existingByOffer = new Map<string, { name: string; price: number; quantity: number }>(
+          existingItems.map(item => [
+            String(item.OfferId),
+            { name: String(item.NameSnapshot), price: Number(item.PriceSnapshot), quantity: Number(item.Quantity) },
+          ]),
+        );
+
+        const offerRows = (await query(tx, 'SELECT OfferId, Price FROM dbo.Offers')).recordset;
+        const offerPriceById = new Map<string, number>(
+          offerRows.map(offer => [String(offer.OfferId), Number(offer.Price)]),
+        );
+
+        const resolvedItems = items !== undefined
+          ? items.map(item => {
+              const existing = existingByOffer.get(item.offerId);
+              const catalogEntry = catalog.get(item.offerId);
+              if (!catalogEntry) throw new ApiError(400, 'Sản phẩm không tồn tại trong danh mục.');
+              const unitPrice = existing && existing.price > 0
+                ? existing.price
+                : (offerPriceById.get(item.offerId) ?? catalogEntry.price);
+              const name = existing ? existing.name : catalogEntry.name;
+              return { offerId: item.offerId, name, unitPrice, quantity: item.quantity };
+            })
+          : existingItems.map(item => ({
+              offerId: String(item.OfferId),
+              name: String(item.NameSnapshot),
+              unitPrice: Number(item.PriceSnapshot),
+              quantity: Number(item.Quantity),
+            }));
+
+        const effectiveDiscount = discount ?? Number(row.Discount ?? 0);
+        const effectiveShippingFee = shippingFee ?? Number(row.ShippingFee ?? 0);
+        const calc = calculateOrderTotals(resolvedItems, effectiveDiscount, effectiveShippingFee);
+        if (!calc.ok) throw new ApiError(400, calc.error);
+
+        if (items !== undefined) {
+          await query(tx, 'DELETE FROM dbo.LeadItems WHERE LeadId = @id', { id: [sql.Int, row.LeadId] });
+          for (const [position, item] of resolvedItems.entries()) {
+            await query(tx, `INSERT dbo.LeadItems (LeadId, OfferId, NameSnapshot, PriceSnapshot, Quantity, Position)
+              VALUES (@lead, @offer, @name, @price, @qty, @position)`, {
+              lead: [sql.Int, row.LeadId],
+              offer: [VarChar(60), item.offerId],
+              name: [NVarChar(150), item.name],
+              price: [sql.Int, item.unitPrice],
+              qty: [sql.Int, item.quantity],
+              position: [sql.TinyInt, position],
+            });
+          }
+        }
+
+        await query(tx, `UPDATE dbo.Leads SET Status = @status,
+            AdminNote = CASE WHEN @hasNote = 1 THEN @note ELSE AdminNote END,
+            DealValue = @deal,
+            Discount = @discount,
+            ShippingFee = @shippingFee,
+            UpdatedAt = SYSUTCDATETIME() WHERE LeadId = @id`, {
+          id: [sql.Int, row.LeadId],
+          status: [VarChar(10), status],
+          hasNote: [sql.Bit, adminNote !== undefined],
+          note: [NVarChar(2000), adminNote ?? ''],
+          deal: [sql.Int, calc.totals.total],
+          discount: [sql.Int, calc.totals.discount],
+          shippingFee: [sql.Int, calc.totals.shippingFee],
+        });
+      } else {
+        await query(tx, `UPDATE dbo.Leads SET Status = @status,
+            AdminNote = CASE WHEN @hasNote = 1 THEN @note ELSE AdminNote END,
+            DealValue = CASE WHEN @hasDeal = 1 THEN @deal ELSE DealValue END,
+            UpdatedAt = SYSUTCDATETIME() WHERE LeadId = @id`, {
+          id: [sql.Int, row.LeadId], status: [VarChar(10), status],
+          hasNote: [sql.Bit, adminNote !== undefined], note: [NVarChar(2000), adminNote ?? ''],
+          hasDeal: [sql.Bit, dealValue !== undefined], deal: [sql.Int, dealValue ?? null],
+        });
+      }
+
       if (row.Status !== status) {
         await query(tx, 'INSERT dbo.LeadEvents (LeadId, FromStatus, ToStatus) VALUES (@id, @from, @to)', {
           id: [sql.Int, row.LeadId], from: [VarChar(10), row.Status], to: [VarChar(10), status],

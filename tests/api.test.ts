@@ -245,3 +245,105 @@ test('inactive offers are reported to the storefront', async t => {
   const store = await call<StoreData>('/store');
   assert.equal(store.offers.find(item => item.id === oil.id)?.active, false);
 });
+
+test('winning order recalculates totals on server, validates inputs, persists items and avoids double counting revenue', async t => {
+  const first = await start(t);
+  const sauce = PRODUCTS[1];
+  const { code } = await first.call<{ code: string }>(
+    '/consultations',
+    { ...consultation(), interestedProducts: [oil.id, gift.id] },
+    201,
+  );
+  await first.login();
+
+  // Initial lead items default to quantity 1 with snapshot prices and zero discount/shipping.
+  const initial = await first.call<Dashboard>('/admin');
+  const created = initial.leads[0];
+  assert.equal(created.code, code);
+  assert.equal(created.discount, 0);
+  assert.equal(created.shippingFee, 0);
+  assert.deepEqual(
+    created.items.map(i => ({ offerId: i.offerId, unitPrice: i.unitPrice, quantity: i.quantity })),
+    [
+      { offerId: oil.id, unitPrice: oil.expectedPrice, quantity: 1 },
+      { offerId: gift.id, unitPrice: gift.price, quantity: 1 },
+    ],
+  );
+
+  // Change catalog offer prices AFTER lead submission:
+  // - existing oil keeps its snapshot price
+  // - newly added sauce uses the updated live offer price
+  const updatedSaucePrice = 95_000;
+  await first.call('/admin/offers/' + oil.id, { price: 250_000, stock: null }, 200, 'PUT');
+  await first.call('/admin/offers/' + sauce.id, { price: updatedSaucePrice, stock: null }, 200, 'PUT');
+
+  const path = '/admin/leads/' + code;
+  // Invalid payloads must return HTTP 400 and leave DB unchanged.
+  for (const bad of [
+    { status: 'won', items: [{ offerId: oil.id, quantity: 0 }] },
+    { status: 'won', items: [{ offerId: oil.id, quantity: -2 }] },
+    { status: 'won', items: [{ offerId: oil.id, quantity: 1.5 }] },
+    { status: 'won', items: [{ offerId: oil.id, quantity: 1 }, { offerId: oil.id, quantity: 2 }] },
+    { status: 'won', items: [{ offerId: 'removed', quantity: 1 }] },
+    { status: 'won', items: [{ offerId: oil.id, quantity: 1, unitPrice: -500 }] },
+    { status: 'won', items: [{ offerId: oil.id, quantity: 1 }], discount: -1 },
+    { status: 'won', items: [{ offerId: oil.id, quantity: 1 }], shippingFee: -1 },
+    { status: 'won', items: [{ offerId: oil.id, quantity: 1 }], discount: oil.expectedPrice + 1 },
+  ]) await first.call(path, bad, 400, 'PATCH');
+
+  // Server must ignore client-tampered unitPrice and dealValue and recompute authoritatively.
+  const closedDeal = await first.call<Dashboard>(path, {
+    status: 'won',
+    dealValue: 1,
+    items: [
+      { offerId: oil.id, quantity: 2, unitPrice: 1 },
+      { offerId: sauce.id, quantity: 3, unitPrice: 1 },
+    ],
+    discount: 50_000,
+    shippingFee: 30_000,
+  }, 200, 'PATCH');
+
+  const expectedTotal = oil.expectedPrice * 2 + updatedSaucePrice * 3 - 50_000 + 30_000;
+  assert.equal(closedDeal.leads[0].dealValue, expectedTotal);
+  assert.equal(closedDeal.leads[0].discount, 50_000);
+  assert.equal(closedDeal.leads[0].shippingFee, 30_000);
+  assert.equal(closedDeal.stats.revenue, expectedTotal);
+  assert.deepEqual(closedDeal.leads[0].interestedProducts, [oil.id, sauce.id]);
+  assert.deepEqual(
+    closedDeal.leads[0].items.map(i => ({ offerId: i.offerId, unitPrice: i.unitPrice, quantity: i.quantity })),
+    [
+      { offerId: oil.id, unitPrice: oil.expectedPrice, quantity: 2 },
+      { offerId: sauce.id, unitPrice: updatedSaucePrice, quantity: 3 },
+    ],
+  );
+
+  // Editing an already-won lead must replace DealValue/revenue rather than double counting.
+  const edited = await first.call<Dashboard>(path, {
+    status: 'won',
+    items: [{ offerId: oil.id, quantity: 1 }],
+    discount: 10_000,
+    shippingFee: 20_000,
+  }, 200, 'PATCH');
+  const editedTotal = oil.expectedPrice - 10_000 + 20_000;
+  assert.equal(edited.leads[0].dealValue, editedTotal);
+  assert.equal(edited.stats.revenue, editedTotal);
+
+  // Leaving 'won' excludes from revenue; returning to 'won' restores it once.
+  const contacted = await first.call<Dashboard>(path, { status: 'contacted' }, 200, 'PATCH');
+  assert.equal(contacted.stats.revenue, 0);
+  const reWon = await first.call<Dashboard>(path, { status: 'won' }, 200, 'PATCH');
+  assert.equal(reWon.stats.revenue, editedTotal);
+
+  // Everything persists across restart.
+  await first.close();
+  const second = await start(t, false);
+  const reloaded = await second.login();
+  assert.equal(reloaded.leads[0].dealValue, editedTotal);
+  assert.equal(reloaded.leads[0].discount, 10_000);
+  assert.equal(reloaded.leads[0].shippingFee, 20_000);
+  assert.deepEqual(
+    reloaded.leads[0].items.map(i => ({ offerId: i.offerId, unitPrice: i.unitPrice, quantity: i.quantity })),
+    [{ offerId: oil.id, unitPrice: oil.expectedPrice, quantity: 1 }],
+  );
+  assert.equal(reloaded.stats.revenue, editedTotal);
+});

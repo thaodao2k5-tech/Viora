@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { BarChart3, Copy, ExternalLink, Inbox, LogOut, Package, Settings as SettingsIcon, Trash2 } from 'lucide-react';
+import { BarChart3, Copy, ExternalLink, Inbox, LogOut, Package, Plus, Settings as SettingsIcon, Trash2 } from 'lucide-react';
 import { api, leadStatuses, money, type Dashboard, type Lead, type LeadStatus, type Offer, type ShopSettings } from '../store';
 import { PRODUCTS } from '../data/products';
 import { COMBOS } from '../data/combos';
+import { calculateOrderTotals, ORDER_LIMITS } from '../utils/orderPricing';
 
 type Tab = 'overview' | 'leads' | 'offers' | 'settings';
 const tabs: { id: Tab; label: string; icon: typeof Inbox }[] = [
@@ -81,7 +82,7 @@ export default function AdminView() {
         {message && <p role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-900">{message}</p>}
         {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-900">{error}</p>}
         {tab === 'overview' && <Overview dash={dash} />}
-        {tab === 'leads' && <Leads leads={dash.leads} act={act} />}
+        {tab === 'leads' && <Leads leads={dash.leads} offers={dash.offers} act={act} />}
         {tab === 'offers' && <Offers offers={dash.offers} act={act} />}
         {tab === 'settings' && <Settings settings={dash.settings} act={act} />}
       </main>
@@ -191,7 +192,27 @@ function Overview({ dash: { stats } }: { dash: Dashboard }) {
   );
 }
 
-function Leads({ leads, act }: { leads: Lead[]; act: Act }) {
+const leadKey = (l: Lead) => [
+  l.code, l.status, l.adminNote, l.dealValue, l.discount, l.shippingFee,
+  l.items.map(i => `${i.offerId}:${i.unitPrice}:${i.quantity}`).join(','),
+].join('|');
+
+function parseStrictInt(raw: string, allowEmptyAsZero: boolean): number | null {
+  const trimmed = raw.trim();
+  if (trimmed === '') return allowEmptyAsZero ? 0 : null;
+  if (!/^-?\d+$/.test(trimmed)) return null;
+  const num = Number(trimmed);
+  return Number.isSafeInteger(num) ? num : null;
+}
+
+interface DraftOrderItem {
+  offerId: string;
+  name: string;
+  unitPrice: number;
+  quantity: string;
+}
+
+function Leads({ leads, offers, act }: { leads: Lead[]; offers: Offer[]; act: Act }) {
   const [filter, setFilter] = useState<'all' | LeadStatus>('all');
   const [search, setSearch] = useState('');
   const [purge, setPurge] = useState(false);
@@ -215,24 +236,111 @@ function Leads({ leads, act }: { leads: Lead[]; act: Act }) {
         </div>
       )}
       {shown.length === 0 && <p className="rounded-2xl border border-dashed border-[#EAE4DF] bg-white p-10 text-center text-sm text-stone-500">Chưa có yêu cầu nào phù hợp.</p>}
-      {shown.map(lead => <LeadCard key={lead.code + lead.status + lead.adminNote + lead.dealValue} lead={lead} act={act} />)}
+      {shown.map(lead => <LeadCard key={leadKey(lead)} lead={lead} offers={offers} act={act} />)}
     </>
   );
 }
 
-function LeadCard({ lead, act }: { lead: Lead; act: Act }) {
+function LeadCard({ lead, offers, act }: { lead: Lead; offers: Offer[]; act: Act }) {
   const [status, setStatus] = useState<LeadStatus>(lead.status);
   const [note, setNote] = useState(lead.adminNote);
-  const [deal, setDeal] = useState(lead.dealValue?.toString() ?? '');
+  const [orderItems, setOrderItems] = useState<DraftOrderItem[]>(() =>
+    lead.items.map(i => ({ offerId: i.offerId, name: i.name, unitPrice: i.unitPrice, quantity: String(i.quantity) })),
+  );
+  const [discountInput, setDiscountInput] = useState(String(lead.discount ?? 0));
+  const [shippingInput, setShippingInput] = useState(String(lead.shippingFee ?? 0));
+  const [offerToAdd, setOfferToAdd] = useState('');
   const [copied, setCopied] = useState('');
   const copy = async (text: string, label: string) => {
     try { await navigator.clipboard.writeText(text); setCopied(label); } catch { setCopied(''); }
   };
-  const dealNumber = deal.trim() === '' ? null : Number(deal);
-  const dealInvalid = status === 'won' && dealNumber !== null && !Number.isInteger(dealNumber);
-  const save = () => act('/admin/leads/' + lead.code, {
-    status, adminNote: note, ...(status === 'won' ? { dealValue: dealNumber } : {}),
-  }, 'PATCH', 'Đã cập nhật yêu cầu ' + lead.code + '.');
+
+  const offerPriceMap = useMemo(() => new Map(offers.map(o => [o.id, o.price])), [offers]);
+  const savedItemMap = useMemo(() => new Map(lead.items.map(i => [i.offerId, i])), [lead.items]);
+  const addedIds = useMemo(() => new Set(orderItems.map(i => i.offerId)), [orderItems]);
+  const availableProducts = PRODUCTS.filter(p => !addedIds.has(p.id));
+  const availableCombos = COMBOS.filter(c => !addedIds.has(c.id));
+
+  const orderState = useMemo(() => {
+    const parsedItems: { offerId: string; unitPrice: number; quantity: number }[] = [];
+    for (const item of orderItems) {
+      const qty = parseStrictInt(item.quantity, false);
+      if (qty === null || qty < 1 || qty > ORDER_LIMITS.maxQuantity) {
+        return {
+          ok: false as const,
+          error: `Số lượng của "${item.name}" phải là số nguyên từ 1 đến ${ORDER_LIMITS.maxQuantity.toLocaleString('vi-VN')}.`,
+          subtotal: 0,
+        };
+      }
+      parsedItems.push({ offerId: item.offerId, unitPrice: item.unitPrice, quantity: qty });
+    }
+    const discount = parseStrictInt(discountInput, true);
+    if (discount === null || discount < 0) {
+      return { ok: false as const, error: 'Giảm giá phải là số nguyên không âm.', subtotal: 0 };
+    }
+    const shippingFee = parseStrictInt(shippingInput, true);
+    if (shippingFee === null || shippingFee < 0) {
+      return { ok: false as const, error: 'Phí vận chuyển phải là số nguyên không âm.', subtotal: 0 };
+    }
+    const calc = calculateOrderTotals(parsedItems, discount, shippingFee);
+    if (!calc.ok) {
+      const subtotal = parsedItems.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0);
+      return { ok: false as const, error: calc.error, subtotal };
+    }
+    return { ok: true as const, totals: calc.totals };
+  }, [orderItems, discountInput, shippingInput]);
+
+  const initialCalc = useMemo(
+    () => calculateOrderTotals(lead.items, lead.discount ?? 0, lead.shippingFee ?? 0),
+    [lead.items, lead.discount, lead.shippingFee],
+  );
+  const hasLegacyTotalDiff =
+    lead.status === 'won' &&
+    lead.dealValue !== null &&
+    initialCalc.ok &&
+    initialCalc.totals.total !== lead.dealValue;
+
+  const updateItemQty = (offerId: string, quantity: string) => {
+    setOrderItems(prev => prev.map(item => (item.offerId === offerId ? { ...item, quantity } : item)));
+  };
+  const removeItem = (offerId: string) => {
+    setOrderItems(prev => prev.filter(item => item.offerId !== offerId));
+  };
+  const addItem = () => {
+    if (!offerToAdd || addedIds.has(offerToAdd)) return;
+    const saved = savedItemMap.get(offerToAdd);
+    const product = PRODUCTS.find(p => p.id === offerToAdd);
+    const combo = COMBOS.find(c => c.id === offerToAdd);
+    const name = saved?.name ?? product?.name ?? combo?.name ?? offerToAdd;
+    const unitPrice = saved && saved.unitPrice > 0
+      ? saved.unitPrice
+      : (offerPriceMap.get(offerToAdd) ?? product?.expectedPrice ?? combo?.price ?? 0);
+    setOrderItems(prev => [...prev, { offerId: offerToAdd, name, unitPrice, quantity: '1' }]);
+    setOfferToAdd('');
+  };
+
+  const invalid = status === 'won' && !orderState.ok;
+  const save = () => {
+    if (status === 'won') {
+      if (!orderState.ok) return;
+      return act('/admin/leads/' + lead.code, {
+        status,
+        adminNote: note,
+        items: orderState.totals.items.map(i => ({ offerId: i.offerId, quantity: i.quantity })),
+        discount: orderState.totals.discount,
+        shippingFee: orderState.totals.shippingFee,
+      }, 'PATCH', 'Đã cập nhật yêu cầu ' + lead.code + '.');
+    }
+    return act('/admin/leads/' + lead.code, { status, adminNote: note }, 'PATCH', 'Đã cập nhật yêu cầu ' + lead.code + '.');
+  };
+
+  const lineTotalOf = (item: DraftOrderItem) => {
+    const qty = parseStrictInt(item.quantity, false);
+    if (qty === null || qty < 1 || qty > ORDER_LIMITS.maxQuantity) return null;
+    const total = item.unitPrice * qty;
+    return Number.isSafeInteger(total) ? total : null;
+  };
+
   return (
     <article className="space-y-4 rounded-2xl border border-[#EAE4DF] bg-white p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -259,13 +367,169 @@ function LeadCard({ lead, act }: { lead: Lead; act: Act }) {
             {Object.entries(leadStatuses).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
           </select>
         </label>
-        {status === 'won' && <label className="text-xs font-semibold text-stone-700">Giá trị đơn (đ)
-          <input inputMode="numeric" value={deal} onChange={e => setDeal(e.target.value.replace(/\D/g, ''))} placeholder="Ví dụ: 499000" className={field + ' mt-1'} />
-        </label>}
-        <label className={'text-xs font-semibold text-stone-700 ' + (status === 'won' ? 'sm:col-span-3' : 'sm:col-span-2')}>Ghi chú nội bộ
+        <label className="text-xs font-semibold text-stone-700 sm:col-span-2">Ghi chú nội bộ
           <textarea rows={2} maxLength={1000} value={note} onChange={e => setNote(e.target.value)} className={field + ' mt-1'} />
         </label>
       </div>
+
+      {status === 'won' && (
+        <section aria-label="Thông tin chốt đơn" className="space-y-4 rounded-xl border border-[#EAE4DF] bg-[#FFF8F3]/60 p-4">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h4 className="text-sm font-bold text-[#36231D]">Thông tin chốt đơn</h4>
+            <p className="text-xs text-stone-500">Đơn giá được giữ theo lúc khách gửi (hoặc giá hiện hành khi thêm mới).</p>
+          </div>
+
+          {hasLegacyTotalDiff && (
+            <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              Giá trị đơn đã lưu trước đó: <strong>{money(lead.dealValue!)}</strong>. Nhấn “Lưu thay đổi” để cập nhật theo bảng tính mới.
+            </p>
+          )}
+
+          {orderItems.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-[#EAE4DF] bg-white px-4 py-5 text-center text-xs text-stone-500">
+              Chưa có sản phẩm nào. Chọn sản phẩm hoặc hộp quà bên dưới để thêm vào đơn chốt.
+            </p>
+          ) : (
+            <div className="overflow-x-auto rounded-xl border border-[#EAE4DF] bg-white">
+              <table className="w-full text-left text-sm">
+                <thead className="hidden border-b border-[#EAE4DF] bg-stone-50/80 text-xs font-semibold text-stone-600 sm:table-header-group">
+                  <tr>
+                    <th className="px-3 py-2.5">Sản phẩm / Hộp quà</th>
+                    <th className="px-3 py-2.5 text-right">Đơn giá</th>
+                    <th className="w-28 px-3 py-2.5 text-center">Số lượng</th>
+                    <th className="px-3 py-2.5 text-right">Thành tiền</th>
+                    <th className="w-12 px-2 py-2.5 text-center">Bỏ</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#EAE4DF]">
+                  {orderItems.map(item => {
+                    const line = lineTotalOf(item);
+                    return (
+                      <tr key={item.offerId} className="grid grid-cols-[1fr_auto] items-center gap-2 p-3 sm:table-row sm:p-0">
+                        <td className="col-span-2 font-medium text-[#36231D] sm:px-3 sm:py-2.5">
+                          {item.name}
+                        </td>
+                        <td className="text-xs text-stone-600 sm:px-3 sm:py-2.5 sm:text-right sm:text-sm">
+                          <span className="sm:hidden">Đơn giá: </span>{money(item.unitPrice)}
+                        </td>
+                        <td className="justify-self-end sm:px-3 sm:py-2.5 sm:text-center">
+                          <label className="sr-only" htmlFor={`qty-${lead.code}-${item.offerId}`}>Số lượng {item.name}</label>
+                          <input
+                            id={`qty-${lead.code}-${item.offerId}`}
+                            type="number"
+                            inputMode="numeric"
+                            min={1}
+                            max={ORDER_LIMITS.maxQuantity}
+                            step={1}
+                            value={item.quantity}
+                            onChange={e => updateItemQty(item.offerId, e.target.value)}
+                            className="w-20 rounded-lg border border-[#EAE4DF] bg-white px-2.5 py-1.5 text-center text-sm outline-none focus:border-[#B62429]"
+                          />
+                        </td>
+                        <td className="text-sm font-semibold text-[#36231D] sm:px-3 sm:py-2.5 sm:text-right">
+                          <span className="text-xs font-normal text-stone-500 sm:hidden">Thành tiền: </span>
+                          {line !== null ? money(line) : '—'}
+                        </td>
+                        <td className="justify-self-end sm:px-2 sm:py-2.5 sm:text-center">
+                          <button
+                            type="button"
+                            aria-label={`Bỏ ${item.name}`}
+                            onClick={() => removeItem(item.offerId)}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-stone-500 hover:bg-rose-50 hover:text-rose-700"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {(availableProducts.length > 0 || availableCombos.length > 0) && (
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="Chọn sản phẩm hoặc hộp quà để thêm"
+                value={offerToAdd}
+                onChange={e => setOfferToAdd(e.target.value)}
+                className={field + ' min-w-[200px] flex-1'}
+              >
+                <option value="">+ Chọn sản phẩm / hộp quà để thêm…</option>
+                {availableProducts.length > 0 && (
+                  <optgroup label="Sản phẩm">
+                    {availableProducts.map(p => {
+                      const price = savedItemMap.get(p.id)?.unitPrice ?? offerPriceMap.get(p.id) ?? p.expectedPrice;
+                      return <option key={p.id} value={p.id}>{p.name} — {money(price)}</option>;
+                    })}
+                  </optgroup>
+                )}
+                {availableCombos.length > 0 && (
+                  <optgroup label="Hộp quà Tết">
+                    {availableCombos.map(c => {
+                      const price = savedItemMap.get(c.id)?.unitPrice ?? offerPriceMap.get(c.id) ?? c.price;
+                      return <option key={c.id} value={c.id}>{c.name} — {money(price)}</option>;
+                    })}
+                  </optgroup>
+                )}
+              </select>
+              <button
+                type="button"
+                disabled={!offerToAdd}
+                onClick={addItem}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#B62429] bg-white px-3.5 py-2 text-sm font-semibold text-[#B62429] hover:bg-[#FFF8F3] disabled:border-stone-200 disabled:text-stone-400"
+              >
+                <Plus className="h-4 w-4" />Thêm
+              </button>
+            </div>
+          )}
+
+          <div className="grid gap-3 border-t border-[#EAE4DF] pt-3 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-xl bg-white px-3 py-2 border border-[#EAE4DF]">
+              <p className="text-xs font-semibold text-stone-500">Tổng tiền sản phẩm</p>
+              <p className="mt-1 text-base font-bold text-[#36231D]">
+                {money(orderState.ok ? orderState.totals.subtotal : orderState.subtotal)}
+              </p>
+            </div>
+            <label className="text-xs font-semibold text-stone-700">Giảm giá (đ)
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={ORDER_LIMITS.maxDiscount}
+                step={1000}
+                value={discountInput}
+                onChange={e => setDiscountInput(e.target.value)}
+                className={field + ' mt-1'}
+              />
+            </label>
+            <label className="text-xs font-semibold text-stone-700">Phí vận chuyển (đ)
+              <input
+                type="number"
+                inputMode="numeric"
+                min={0}
+                max={ORDER_LIMITS.maxShippingFee}
+                step={1000}
+                value={shippingInput}
+                onChange={e => setShippingInput(e.target.value)}
+                className={field + ' mt-1'}
+              />
+            </label>
+            <div className="rounded-xl bg-white px-3 py-2 border border-[#B62429]/30">
+              <p className="text-xs font-semibold text-[#B62429]">Giá trị đơn cuối cùng</p>
+              <p className="mt-1 text-base font-extrabold text-[#B62429]">
+                {orderState.ok ? money(orderState.totals.total) : '—'}
+              </p>
+            </div>
+          </div>
+
+          {!orderState.ok && (
+            <p role="alert" className="text-xs font-medium text-rose-700">{orderState.error}</p>
+          )}
+        </section>
+      )}
+
       {lead.history.length > 0 && (
         <details className="text-xs text-stone-600">
           <summary className="cursor-pointer">Lịch sử trạng thái ({lead.history.length})</summary>
@@ -275,7 +539,7 @@ function LeadCard({ lead, act }: { lead: Lead; act: Act }) {
         </details>
       )}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <button className={primary} disabled={dealInvalid} onClick={() => void save()}>Lưu thay đổi</button>
+        <button className={primary} disabled={invalid} onClick={() => void save()}>Lưu thay đổi</button>
         <button className="inline-flex items-center gap-1.5 text-sm text-rose-700 hover:underline"
           onClick={() => { if (confirm('Xoá vĩnh viễn yêu cầu ' + lead.code + ' của ' + lead.fullName + '?')) void act('/admin/leads/' + lead.code, {}, 'DELETE', 'Đã xoá yêu cầu ' + lead.code + '.'); }}>
           <Trash2 className="h-4 w-4" />Xoá theo đề nghị của khách

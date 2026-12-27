@@ -3,6 +3,7 @@ import type { LeadStatus, Offer, ShopSettings } from '../src/store';
 import type { ConsultationFormData } from '../src/types';
 import { PRODUCTS } from '../src/data/products';
 import { COMBOS } from '../src/data/combos';
+import { ORDER_LIMITS } from '../src/utils/orderPricing';
 
 export const catalog = new Map<string, { name: string; price: number; kind: 'product' | 'combo' }>([
   ...PRODUCTS.map(({ id, name, expectedPrice }) => [id, { name, price: expectedPrice, kind: 'product' as const }] as [string, { name: string; price: number; kind: 'product' | 'combo' }]),
@@ -118,13 +119,49 @@ export function consultation(input: unknown): ConsultationFormData & { requestId
   };
 }
 
-export function leadUpdate(input: unknown) {
-  const { status, adminNote, dealValue } = fields(input);
+export interface LeadItemUpdate {
+  offerId: string;
+  quantity: number;
+}
+
+export interface LeadUpdatePayload {
+  status: LeadStatus;
+  adminNote?: string;
+  dealValue?: number | null;
+  items?: LeadItemUpdate[];
+  discount?: number;
+  shippingFee?: number;
+}
+
+export function leadUpdate(input: unknown): LeadUpdatePayload {
+  const { status, adminNote, dealValue, items, discount, shippingFee } = fields(input);
   check(typeof status === 'string' && Object.hasOwn(leadStatuses, status), 'Trạng thái tư vấn không hợp lệ.');
+
+  let parsedItems: LeadItemUpdate[] | undefined;
+  if (items !== undefined) {
+    check(Array.isArray(items) && items.length <= catalog.size, 'Danh sách sản phẩm chốt đơn không hợp lệ.');
+    const seen = new Set<string>();
+    parsedItems = items.map((entry) => {
+      const item = fields(entry);
+      const offerId = text(item.offerId, 'Mã sản phẩm', 60, 1);
+      check(catalog.has(offerId), 'Sản phẩm không tồn tại trong danh mục.');
+      check(!seen.has(offerId), 'Sản phẩm trong đơn bị trùng lặp.');
+      seen.add(offerId);
+      const quantity = integer(item.quantity, 'Số lượng sản phẩm', ORDER_LIMITS.maxQuantity, 1);
+      if (item.unitPrice !== undefined) {
+        integer(item.unitPrice, 'Đơn giá sản phẩm', ORDER_LIMITS.maxAmount, 1);
+      }
+      return { offerId, quantity };
+    });
+  }
+
   return {
     status: status as LeadStatus,
     adminNote: adminNote === undefined ? undefined : text(adminNote, 'Ghi chú nội bộ', 1000),
-    dealValue: dealValue === undefined || dealValue === null ? (dealValue as null | undefined) : integer(dealValue, 'Giá trị đơn', 1_000_000_000),
+    dealValue: dealValue === undefined || dealValue === null ? (dealValue as null | undefined) : integer(dealValue, 'Giá trị đơn', ORDER_LIMITS.maxAmount),
+    items: parsedItems,
+    discount: discount === undefined ? undefined : integer(discount, 'Giảm giá', ORDER_LIMITS.maxDiscount, 0),
+    shippingFee: shippingFee === undefined ? undefined : integer(shippingFee, 'Phí vận chuyển', ORDER_LIMITS.maxShippingFee, 0),
   };
 }
 

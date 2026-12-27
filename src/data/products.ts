@@ -14,8 +14,6 @@ export const PRODUCTS: Product[] = [
     image: '/assets/viora/product-dau-gac.png',
     gallery: [
       '/assets/viora/product-dau-gac.png',
-      '/assets/viora/combo-1.png',
-      '/assets/viora/combo-4.png',
     ],
     shortDescription:
       'Sắc đỏ tự nhiên từ màng gấc, thêm một lựa chọn cho bữa ăn gia đình.',
@@ -71,8 +69,6 @@ export const PRODUCTS: Product[] = [
     image: '/assets/viora/product-tuong-gac.png',
     gallery: [
       '/assets/viora/product-tuong-gac.png',
-      '/assets/viora/combo-1.png',
-      '/assets/viora/combo-2.png',
     ],
     shortDescription:
       'Thêm chút cay, thêm sắc gấc cho món ăn mỗi ngày.',
@@ -128,8 +124,6 @@ export const PRODUCTS: Product[] = [
     image: '/assets/viora/product-thit-gac.png',
     gallery: [
       '/assets/viora/product-thit-gac.png',
-      '/assets/viora/combo-1.png',
-      '/assets/viora/combo-5.png',
     ],
     shortDescription:
       'Giữ sắc gấc quen thuộc, giản tiện công đoạn sơ chế.',
@@ -185,8 +179,6 @@ export const PRODUCTS: Product[] = [
     image: '/assets/viora/product-gac-co-dac.png',
     gallery: [
       '/assets/viora/product-gac-co-dac.png',
-      '/assets/viora/combo-1.png',
-      '/assets/viora/combo-6.png',
     ],
     shortDescription:
       'Vị gấc chua ngọt, linh hoạt trong từng công thức pha chế.',

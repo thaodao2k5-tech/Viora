@@ -2,7 +2,7 @@
 
 @theme {
   --font-sans: 'Be Vietnam Pro', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
-  --font-serif: 'Be Vietnam Pro', Georgia, serif;
+  --font-serif: 'Source Serif 4 Variable', 'Be Vietnam Pro', Georgia, serif;
 }
 
 @layer base {
@@ -150,7 +150,8 @@
 .foot-grid { display: grid; gap: 2rem; grid-template-columns: 1fr; padding-bottom: 2.5rem; }
 @media (min-width: 640px) { .foot-grid { grid-template-columns: repeat(2, 1fr); } }
 @media (min-width: 1024px) { .foot-grid { grid-template-columns: 1.4fr 1fr 1fr 1.3fr; } }
-.shop-footer .wordmark { color: #fff; margin-bottom: .75rem; }
+.shop-footer .wordmark { display: inline-flex; gap: 0; padding-block: 0; color: #fff; margin-bottom: .75rem; }
+.shop-footer .wordmark:hover { text-decoration: none; }
 .shop-footer h2 { color: #fff; font-weight: 700; font-size: .9rem; margin-bottom: .75rem; letter-spacing: .04em; }
 .shop-footer a { display: flex; align-items: center; gap: .4rem; padding-block: .25rem; color: #e7ddd6; }
 .shop-footer a:hover { color: #fff; text-decoration: underline; text-underline-offset: 4px; }
