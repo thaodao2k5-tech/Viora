@@ -1,15 +1,16 @@
 import React, { useState } from 'react';
 import { Product, Recipe } from '../types';
-import { RecipeCard } from '../components/RecipeCard';
 import { ProductCard } from '../components/ProductCard';
 import { money } from '../store';
 import {
+  Bookmark,
   ChevronRight,
-  Sparkles,
-  Bot,
+  Clock,
   MessageCircle,
+  Minus,
+  MoveRight,
+  Plus,
   ShieldCheck,
-  HelpCircle,
   Utensils,
 } from 'lucide-react';
 
@@ -22,7 +23,7 @@ interface ProductDetailViewProps {
   onSelectRecipe: (recipeId: string) => void;
   onSelectProduct: (productId: string) => void;
   onBackToProducts: () => void;
-  onAskAiForRecipe: (product: Product) => void;
+  onAskAiForRecipe?: (product: Product) => void;
   onConsultProduct: (id: string) => void;
   onNavigateToAboutMoocos: () => void;
 }
@@ -36,28 +37,36 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
   onSelectRecipe,
   onSelectProduct,
   onBackToProducts,
-  onAskAiForRecipe,
   onConsultProduct,
   onNavigateToAboutMoocos,
 }) => {
   const [selectedImage, setSelectedImage] = useState(product.image);
   const [activeTab, setActiveTab] = useState<'intro' | 'ingredients' | 'usage' | 'storage' | 'origin'>('intro');
+  const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(null);
 
   const otherProducts = allProducts.filter((p) => p.id !== product.id).slice(0, 3);
+  const shownRecipes = relatedRecipes.slice(0, 4);
+  const highlights = product.ingredients
+    .filter((item) => !/^(quy cách|khối lượng|nguồn cung)/i.test(item.trim()))
+    .slice(0, 2);
+
+  const scrollToRecipes = () => {
+    document.getElementById('product-related-recipes')?.scrollIntoView({ behavior: 'smooth' });
+  };
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-12">
+    <div className="font-sans max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-14">
       {/* 1. BREADCRUMB */}
       <nav aria-label="Đường dẫn trang" className="flex items-center gap-2 text-xs text-stone-500">
         <button
           type="button"
           onClick={onBackToProducts}
-          className="min-h-11 hover:text-[#B62429] transition-colors"
+          className="min-h-10 hover:text-[#971921] transition-colors"
         >
           Sản phẩm
         </button>
         <ChevronRight className="w-3.5 h-3.5 text-stone-400" />
-        <span className="hidden text-[#B62429] font-medium sm:inline">{product.categoryLabel}</span>
+        <span className="hidden text-[#971921] font-medium sm:inline">{product.categoryLabel}</span>
         <ChevronRight className="hidden w-3.5 h-3.5 text-stone-400 sm:inline" />
         <span className="text-stone-800 font-semibold truncate max-w-[200px] sm:max-w-none">
           {product.name}
@@ -65,16 +74,10 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
       </nav>
 
       {/* 2. MAIN PRODUCT SECTION */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
         {/* Gallery Column */}
         <div className="min-w-0 lg:col-span-6 space-y-4">
-          <div className="bg-[#FFF8F3] rounded-3xl border border-[#EAE4DF] aspect-square flex items-center justify-center relative overflow-hidden shadow-sm">
-            {product.badge && (
-              <div className="absolute top-4 left-4 z-10 bg-[#B62429] text-white text-xs font-semibold px-3 py-1.5 rounded-full shadow-sm flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5" />
-                {product.badge}
-              </div>
-            )}
+          <div className="bg-[#FFF8F3] rounded-2xl aspect-square flex items-center justify-center overflow-hidden">
             <img
               src={selectedImage}
               alt={product.name}
@@ -93,7 +96,7 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
                   onClick={() => setSelectedImage(img)}
                   className={`w-20 h-20 rounded-xl p-2 bg-[#FFF8F3] border transition-all shrink-0 ${
                     selectedImage === img
-                      ? 'border-[#B62429] shadow-md ring-2 ring-[#B62429]/20'
+                      ? 'border-[#971921] ring-2 ring-[#971921]/20'
                       : 'border-[#EAE4DF] opacity-75 hover:opacity-100'
                   }`}
                 >
@@ -106,80 +109,100 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
 
         {/* Info Column */}
         <div className="lg:col-span-6 space-y-6">
-          <div>
-            <div className="flex items-center gap-2 mb-2">
-              <span className="text-xs font-bold text-[#B62429] bg-[#FFF8F3] px-2.5 py-1 rounded-md">
-                {product.categoryLabel}
-              </span>
-              <span className="text-xs font-medium text-stone-500 bg-stone-100 px-2.5 py-1 rounded-md">
-                {product.spec}
-              </span>
-            </div>
-
-            <h1 className="font-serif text-2xl sm:text-3xl lg:text-4xl font-extrabold text-stone-900 leading-tight">
+          <div className="space-y-3">
+            <h1 className="font-sans text-2xl sm:text-3xl lg:text-[2.125rem] font-bold text-[#8F1B20] leading-tight">
               {product.name}
             </h1>
+
+            <div className="text-2xl sm:text-3xl font-bold text-[#971921]">
+              {money(product.expectedPrice)}
+              {product.stock === 0 && (
+                <span className="ml-3 inline-block text-sm font-semibold text-stone-600">Tạm hết hàng</span>
+              )}
+            </div>
+
+            <p className="text-stone-700 text-base leading-relaxed">{product.shortDescription}</p>
           </div>
 
-          <div className="text-3xl font-bold text-[#B62429]">
-            {money(product.expectedPrice)}
-            {product.stock === 0 && <span className="ml-3 inline-block text-sm font-semibold text-stone-600">Tạm hết hàng</span>}
-          </div>
-          <p className="text-stone-600 text-base leading-relaxed">{product.shortDescription}</p>
+          {/* Quick Spec & Highlights */}
+          <dl className="grid grid-cols-1 gap-2 rounded-2xl bg-[#FFF8F3] p-4 text-sm text-stone-700">
+            <div className="flex flex-wrap gap-x-2">
+              <dt className="font-semibold text-[#36231D]">Quy cách:</dt>
+              <dd>{product.spec.replace(/^Khối lượng tịnh:\s*/i, '')}</dd>
+            </div>
+            {highlights.map((item, idx) => {
+              const [label, ...rest] = item.split(':');
+              return rest.length > 0 ? (
+                <div key={idx} className="flex flex-wrap gap-x-2">
+                  <dt className="font-semibold text-[#36231D]">{label}:</dt>
+                  <dd>{rest.join(':').trim()}</dd>
+                </div>
+              ) : (
+                <div key={idx}>{item}</div>
+              );
+            })}
+          </dl>
 
-          <div className="space-y-3 border-y border-[#EAE4DF] py-5">
-            <p className="text-sm leading-relaxed text-stone-600">
-              Nhắn VIORA để được tư vấn cách dùng và xác nhận số lượng bạn cần.
-            </p>
-            <div className="flex flex-wrap gap-2">
-              <button type="button" onClick={() => onConsultProduct(product.id)}
-                className="inline-flex min-h-12 grow items-center justify-center gap-2 rounded-xl bg-[#B62429] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#8F1B20]">
-                <MessageCircle size={18} /> Nhận tư vấn
+          <div className="border-y border-[#EAE4DF] py-5">
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                onClick={() => onConsultProduct(product.id)}
+                className="inline-flex min-h-12 grow items-center justify-center gap-2 rounded-full bg-[#971921] px-6 text-sm font-semibold text-[#FFF8F3] transition-colors hover:bg-[#7A131A]"
+              >
+                <MessageCircle size={18} />
+                <span>Nhận tư vấn</span>
               </button>
-              <button type="button" onClick={() => onAskAiForRecipe(product)}
-                className="inline-flex min-h-11 grow items-center justify-center gap-2 rounded-xl bg-[#FFF8F3] px-4 text-sm font-semibold text-[#B62429] hover:bg-[#FCE9DB]">
-                <Bot size={18} /> Gợi ý món ngon
-              </button>
+              {shownRecipes.length > 0 && (
+                <button
+                  type="button"
+                  onClick={scrollToRecipes}
+                  className="inline-flex min-h-12 grow items-center justify-center gap-2 rounded-full border border-[#971921]/30 bg-[#FFF8F3] px-6 text-sm font-semibold text-[#971921] transition-colors hover:bg-[#F7EAE0]"
+                >
+                  <Utensils size={17} />
+                  <span>Xem công thức</span>
+                </button>
+              )}
             </div>
           </div>
 
-          {/* Partner & Transparency Tag */}
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-stone-500 bg-stone-50 p-3 rounded-xl border border-stone-200/80">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-[#B62429]" />
-              <span>Đối tác cung ứng: <strong>Moocos</strong></span>
-            </div>
+          {/* Partner & Transparency */}
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-stone-600">
+            <span className="inline-flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-[#971921]" />
+              <span>Đối tác cung ứng: <strong className="text-[#36231D]">Moocos</strong></span>
+            </span>
             <button
               type="button"
               onClick={onNavigateToAboutMoocos}
-              className="min-h-11 text-[#B62429] hover:underline font-semibold"
+              className="inline-flex items-center gap-1 text-[#971921] hover:underline font-semibold"
             >
-              Xem chi tiết nguồn gốc &gt;
+              <span>Xem chi tiết nguồn gốc</span>
+              <ChevronRight className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
       </div>
 
-      {/* 3. TABS: THÀNH PHẦN, SỬ DỤNG, BẢO QUẢN, NGUỒN GỐC */}
-      <div className="bg-white rounded-3xl border border-[#EAE4DF] overflow-hidden shadow-sm">
-        {/* Tab Headers */}
-        <div className="flex border-b border-[#EAE4DF] overflow-x-auto bg-[#FFF8F3]/50">
+      {/* 3. TABS: GIỚI THIỆU, THÀNH PHẦN, CÁCH SỬ DỤNG, BẢO QUẢN, NGUỒN GỐC */}
+      <section aria-label="Thông tin chi tiết sản phẩm" className="pt-2">
+        <div className="flex border-b border-[#EAE4DF] overflow-x-auto overflow-y-hidden lg:overflow-visible [scrollbar-width:none] [&::-webkit-scrollbar]:hidden gap-1 sm:gap-2">
           {([
             { id: 'intro', label: 'Giới thiệu' },
             { id: 'ingredients', label: 'Thành phần' },
-            { id: 'usage', label: 'Gợi ý sử dụng' },
-            { id: 'storage', label: 'Hướng dẫn bảo quản' },
-            { id: 'origin', label: 'Nguồn gốc minh bạch' },
+            { id: 'usage', label: 'Cách sử dụng' },
+            { id: 'storage', label: 'Bảo quản' },
+            { id: 'origin', label: 'Nguồn gốc' },
           ] as const).map((tab) => (
             <button
               key={tab.id}
               type="button"
               aria-pressed={activeTab === tab.id}
               onClick={() => setActiveTab(tab.id)}
-              className={`px-5 py-3.5 text-xs sm:text-sm font-semibold transition-colors shrink-0 ${
+              className={`px-4 py-3 text-sm font-semibold transition-colors shrink-0 border-b-2 ${
                 activeTab === tab.id
-                  ? 'border-b-2 border-[#B62429] text-[#B62429] bg-white'
-                  : 'text-stone-600 hover:text-stone-900'
+                  ? 'border-[#971921] text-[#971921]'
+                  : 'border-transparent text-stone-500 hover:text-[#36231D]'
               }`}
             >
               {tab.label}
@@ -187,128 +210,174 @@ export const ProductDetailView: React.FC<ProductDetailViewProps> = ({
           ))}
         </div>
 
-        {/* Tab Content */}
-        <div className="p-6 sm:p-8 text-sm text-stone-700 leading-relaxed">
+        <div className="pt-6 text-[15px] text-stone-700 leading-[1.75]">
           {activeTab === 'intro' && (
-            <div className="space-y-4 max-w-3xl">
-              <h3 className="font-bold text-stone-900 text-base">Tổng quan sản phẩm</h3>
+            <div className="max-w-3xl">
               <p className="whitespace-pre-line">{product.fullDescription}</p>
             </div>
           )}
 
           {activeTab === 'ingredients' && (
-            <div className="space-y-4 max-w-3xl">
-              <h3 className="font-bold text-stone-900 text-base">Bảng thành phần</h3>
-              <ul className="space-y-2">
-                {product.ingredients.map((item, idx) => (
-                  <li key={idx} className="flex items-start gap-2">
-                    <span className="w-1.5 h-1.5 rounded-full bg-[#B62429] mt-2 shrink-0" />
-                    <span>{item}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
+            <ul className="space-y-2.5 max-w-3xl">
+              {product.ingredients.map((item, idx) => (
+                <li key={idx} className="flex items-start gap-2.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#971921] mt-2.5 shrink-0" />
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
           )}
 
           {activeTab === 'usage' && (
-            <div className="space-y-4 max-w-3xl">
-              <h3 className="font-bold text-stone-900 text-base">Ứng dụng trong gian bếp</h3>
-              <ul className="space-y-2.5">
-                {product.usageSuggestions.map((item, idx) => (
-                  <li key={idx} className="flex items-start gap-2 bg-[#FFF8F3] p-3 rounded-xl border border-[#EAE4DF]/60">
-                    <Utensils className="w-4 h-4 text-[#B62429] shrink-0 mt-0.5" />
-                    <span>{item}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
+            <ul className="space-y-3 max-w-3xl">
+              {product.usageSuggestions.map((item, idx) => (
+                <li key={idx} className="flex items-start gap-2.5">
+                  <Utensils className="w-4 h-4 text-[#971921] shrink-0 mt-1" />
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
           )}
 
           {activeTab === 'storage' && (
-            <div className="space-y-4 max-w-3xl">
-              <h3 className="font-bold text-stone-900 text-base">Bảo quản đúng cách</h3>
-              <ul className="space-y-2">
-                {product.storageInstructions.map((item, idx) => (
-                  <li key={idx} className="flex items-start gap-2">
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-600 mt-2 shrink-0" />
-                    <span>{item}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
+            <ul className="space-y-2.5 max-w-3xl">
+              {product.storageInstructions.map((item, idx) => (
+                <li key={idx} className="flex items-start gap-2.5">
+                  <span className="w-1.5 h-1.5 rounded-full bg-[#971921] mt-2.5 shrink-0" />
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
           )}
 
           {activeTab === 'origin' && (
-            <div className="space-y-4 max-w-3xl">
-              <h3 className="font-bold text-stone-900 text-base">Nguồn gốc & Đối tác cung ứng</h3>
+            <div className="max-w-3xl">
               <p>{product.originInfo}</p>
             </div>
           )}
         </div>
-      </div>
+      </section>
 
-      {/* 4. PRODUCT-SPECIFIC FAQS */}
+      {/* 4. PRODUCT-SPECIFIC FAQS (ACCORDION) */}
       {product.faqs && product.faqs.length > 0 && (
-        <div className="bg-white rounded-3xl border border-[#EAE4DF] p-6 sm:p-8 space-y-4 shadow-sm">
-          <div className="flex items-center gap-2 text-stone-900 font-bold text-lg">
-            <HelpCircle className="w-5 h-5 text-[#B62429]" />
-            <h3>Câu hỏi thường gặp về {product.name}</h3>
-          </div>
+        <section className="pt-4 border-t border-[#EAE4DF]">
+          <h2 className="font-sans text-xl sm:text-2xl font-bold text-[#8F1B20] mb-4">
+            Câu hỏi thường gặp
+          </h2>
 
-          <div className="space-y-3 pt-2">
-            {product.faqs.map((faq, idx) => (
-              <div key={idx} className="p-4 rounded-2xl bg-[#FFF8F3]/60 border border-[#EAE4DF]/80">
-                <div className="font-semibold text-sm text-stone-900 mb-1.5">
-                  {faq.question}
+          <div className="divide-y divide-[#EAE4DF] max-w-3xl">
+            {product.faqs.map((faq, idx) => {
+              const isOpen = openFaqIndex === idx;
+              return (
+                <div key={idx} className="py-3.5">
+                  <button
+                    type="button"
+                    aria-expanded={isOpen}
+                    onClick={() => setOpenFaqIndex(isOpen ? null : idx)}
+                    className="flex w-full items-center justify-between gap-4 text-left font-sans text-sm sm:text-base font-semibold text-[#36231D] hover:text-[#971921] transition-colors"
+                  >
+                    <span>{faq.question}</span>
+                    {isOpen ? (
+                      <Minus className="w-4 h-4 shrink-0 text-[#971921]" aria-hidden="true" />
+                    ) : (
+                      <Plus className="w-4 h-4 shrink-0 text-stone-500" aria-hidden="true" />
+                    )}
+                  </button>
+                  {isOpen && (
+                    <p className="mt-2.5 pr-6 text-sm text-stone-600 leading-relaxed">
+                      {faq.answer}
+                    </p>
+                  )}
                 </div>
-                <div className="text-xs sm:text-sm text-stone-600 leading-relaxed">
-                  {faq.answer}
-                </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
-        </div>
+        </section>
       )}
 
-      {/* 5. RECIPES USING THIS PRODUCT */}
-      {relatedRecipes.length > 0 && (
-        <div className="space-y-6">
-          <div className="flex items-center justify-between">
-            <div>
-              <span className="text-xs font-bold text-[#B62429] uppercase tracking-widest block">
-                Vào bếp cùng VIORA
-              </span>
-              <h2 className="font-serif text-2xl font-extrabold text-stone-900">
-                Công thức chế biến với {product.name}
-              </h2>
-            </div>
+      {/* 5. RELATED RECIPES */}
+      {shownRecipes.length > 0 && (
+        <section id="product-related-recipes" className="pt-6 border-t border-[#EAE4DF]">
+          <div className="mx-auto max-w-xl text-center">
+            <h2 className="font-sans text-2xl font-bold tracking-tight text-[#971921] sm:text-3xl lg:text-[2rem]">
+              Món ngon cùng sản phẩm
+            </h2>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {relatedRecipes.map((recipe) => (
-              <RecipeCard
-                key={recipe.id}
-                recipe={recipe}
-                isSaved={savedRecipeIds.includes(recipe.id)}
-                onToggleSave={onToggleSaveRecipe}
-                onSelect={onSelectRecipe}
-              />
-            ))}
+          <div className="mt-8 grid grid-cols-2 gap-3.5 sm:gap-5 lg:grid-cols-4 lg:gap-6">
+            {shownRecipes.map((r) => {
+              const saved = savedRecipeIds.includes(r.id);
+              return (
+                <article
+                  key={r.id}
+                  className="viora-home-recipe"
+                  onClick={() => onSelectRecipe(r.id)}
+                >
+                  <div className="viora-home-recipe-media">
+                    <img src={r.image} alt={r.title} loading="lazy" />
+                    <button
+                      type="button"
+                      onClick={(e) => onToggleSaveRecipe(r.id, e)}
+                      aria-label={saved ? `Bỏ lưu công thức ${r.title}` : `Lưu công thức ${r.title}`}
+                      className={`viora-home-recipe-save${saved ? ' is-saved' : ''}`}
+                    >
+                      <Bookmark size={15} className={saved ? 'fill-current' : ''} />
+                    </button>
+                  </div>
+
+                  <div className="viora-home-recipe-body">
+                    <h3 className="viora-home-recipe-title">
+                      <button
+                        type="button"
+                        className="text-left"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectRecipe(r.id);
+                        }}
+                      >
+                        {r.title}
+                      </button>
+                    </h3>
+                    <div className="viora-home-recipe-meta">
+                      <span className="inline-flex items-center gap-1">
+                        <Clock size={13} aria-hidden="true" />
+                        {r.totalTime}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{r.difficulty}</span>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
           </div>
-        </div>
+
+          <div className="mt-9 text-center">
+            <a
+              href={`/cong-thuc?san-pham=${encodeURIComponent(product.id)}`}
+              className="viora-home-recipe-all"
+            >
+              <span>Xem tất cả công thức</span>
+              <MoveRight size={18} aria-hidden="true" />
+            </a>
+          </div>
+        </section>
       )}
 
       {/* 6. RELATED PRODUCTS */}
-      <div className="space-y-6 pt-6 border-t border-[#EAE4DF]">
-        <h2 className="font-serif text-2xl font-extrabold text-stone-900">
-          Sản phẩm liên quan khác
-        </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+      <section className="pt-6 border-t border-[#EAE4DF]">
+        <div className="mx-auto max-w-xl text-center">
+          <h2 className="font-sans text-2xl font-bold tracking-tight text-[#971921] sm:text-3xl lg:text-[2rem]">
+            Khám phá thêm sản phẩm
+          </h2>
+        </div>
+
+        <div className="mx-auto mt-8 grid max-w-[920px] grid-cols-2 gap-3.5 sm:grid-cols-3 sm:gap-5 lg:gap-6">
           {otherProducts.map((p) => (
-            <ProductCard key={p.id} product={p} onSelect={onSelectProduct} onConsultProduct={onConsultProduct} />
+            <ProductCard key={p.id} product={p} onSelect={onSelectProduct} />
           ))}
         </div>
-      </div>
+      </section>
     </div>
   );
 };

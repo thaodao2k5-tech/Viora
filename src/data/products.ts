@@ -35,7 +35,7 @@ export const PRODUCTS: Product[] = [
       'Đậy kín nắp sau khi sử dụng để bảo toàn hương vị và chất lượng sản phẩm.',
     ],
     originInfo:
-      'Nguồn cung: Moocos Việt Nam. Sản xuất từ màng gấc tươi bằng phương pháp ép lạnh, đạt chuẩn an toàn thực phẩm.',
+      'Nguồn cung: Moocos Việt Nam. Sản xuất từ màng gấc tươi bằng phương pháp ép lạnh.',
     relatedRecipeIds: [
       'chao-ga-bi-do-dau-gac',
       'sup-khoai-tay-ca-rot-dau-gac',

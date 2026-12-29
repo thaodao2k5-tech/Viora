@@ -1,17 +1,20 @@
 import React, { useState } from 'react';
 import { Recipe, Product } from '../types';
+import { RecipeCard } from '../components/RecipeCard';
 import {
+  ArrowRight,
+  Bookmark,
+  Bot,
+  Check,
+  ChefHat,
   ChevronRight,
   Clock,
-  ChefHat,
-  Bookmark,
-  Users,
-  Bot,
+  Flame,
+  Hourglass,
   Lightbulb,
-  CheckCircle2,
-  Package,
-  ArrowRight,
-  Share2,
+  MoveRight,
+  RotateCcw,
+  Users,
 } from 'lucide-react';
 
 interface RecipeDetailViewProps {
@@ -24,6 +27,70 @@ interface RecipeDetailViewProps {
   onAskAiAboutDish: (recipe: Recipe) => void;
   allRecipes: Recipe[];
   onSelectRecipe: (id: string) => void;
+  savedRecipeIds?: string[];
+}
+
+function extractRecipeTimes(recipe: Recipe): {
+  prep: string;
+  cook: string;
+  wait: string | null;
+  active: string;
+  totalWithWait: string;
+} {
+  let wait: string | null = null;
+  let prep = recipe.prepTime;
+  let cook = recipe.cookTime;
+
+  const parenWaitRegex = /\(([^)]*(?:ướp|ủ|ngâm|làm nguội|làm lạnh|chờ)[^)]*)\)/i;
+  const prepWaitMatch = prep.match(parenWaitRegex);
+  if (prepWaitMatch) {
+    wait = prepWaitMatch[1].trim();
+    prep = prep.replace(parenWaitRegex, '').trim();
+  } else {
+    const leadingWait = prep.match(/^((?:Ngâm|Ủ|Ướp)[^,]+),\s*(.+)$/i);
+    if (leadingWait) {
+      wait = leadingWait[1].trim();
+      prep = leadingWait[2].replace(/^(?:chuẩn bị|chế biến)\s*/i, '').trim();
+    }
+  }
+
+  const parenCookMatch = prep.match(/\((nấu\s+[^)]+)\)/i);
+  if (parenCookMatch) {
+    prep = prep.replace(/\((nấu\s+[^)]+)\)/i, '').trim();
+    if (/^(?:Làm lạnh|Ủ|Ngâm)/i.test(cook.trim())) {
+      wait = wait ? `${wait}; ${cook.trim()}` : cook.trim();
+      cook = parenCookMatch[1].replace(/^nấu\s+/i, '').trim();
+    }
+  }
+
+  const cookWaitMatch = cook.match(parenWaitRegex);
+  if (cookWaitMatch) {
+    wait = wait ? `${wait}; ${cookWaitMatch[1].trim()}` : cookWaitMatch[1].trim();
+    cook = cook.replace(parenWaitRegex, '').trim();
+  } else if (/^(?:Làm lạnh|Ủ|Ngâm)/i.test(cook.trim())) {
+    wait = wait ? `${wait}; ${cook.trim()}` : cook.trim();
+    cook = '0 phút';
+  }
+
+  const totalOverrides: Record<string, { active: string; totalWithWait: string }> = {
+    'canh-ga-nuong-tuong-gac': { active: '45–50 phút', totalWithWait: '75–80 phút' },
+    'xoi-gac-nuoc-cot-dua': { active: '50 phút', totalWithWait: 'Khoảng 7–9 giờ' },
+    'che-troi-nuoc-gac': { active: '60 phút', totalWithWait: 'Khoảng 3 giờ' },
+    'banh-bao-gac-nhan-thit': { active: '55–60 phút', totalWithWait: 'Khoảng 2 giờ 15 phút' },
+    'bo-kho-gac': { active: '110–140 phút', totalWithWait: 'Khoảng 2,5 giờ' },
+    'sua-chua-gac-trai-cay': { active: '20 phút', totalWithWait: recipe.totalTime },
+    'panna-cotta-sot-gac': { active: '15 phút', totalWithWait: recipe.totalTime },
+    'banh-flan-gac': { active: '45–55 phút', totalWithWait: recipe.totalTime },
+  };
+
+  const override = totalOverrides[recipe.id];
+  return {
+    prep,
+    cook,
+    wait,
+    active: override?.active ?? recipe.totalTime,
+    totalWithWait: override?.totalWithWait ?? recipe.totalTime,
+  };
 }
 
 export const RecipeDetailView: React.FC<RecipeDetailViewProps> = ({
@@ -36,11 +103,11 @@ export const RecipeDetailView: React.FC<RecipeDetailViewProps> = ({
   onAskAiAboutDish,
   allRecipes,
   onSelectRecipe,
+  savedRecipeIds = [],
 }) => {
   const [checkedIngredients, setCheckedIngredients] = useState<number[]>([]);
   const [activeImage, setActiveImage] = useState<string>(recipe.image);
 
-  // Sync activeImage whenever recipe changes
   React.useEffect(() => {
     setActiveImage(recipe.image);
     setCheckedIngredients([]);
@@ -48,297 +115,350 @@ export const RecipeDetailView: React.FC<RecipeDetailViewProps> = ({
 
   const toggleIngredientCheck = (idx: number) => {
     setCheckedIngredients((prev) =>
-      prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx]
+      prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx],
     );
   };
 
   const otherRecipes = allRecipes.filter((r) => r.id !== recipe.id).slice(0, 3);
   const galleryImages = recipe.gallery && recipe.gallery.length > 0 ? recipe.gallery : [recipe.image];
+  const times = extractRecipeTimes(recipe);
+  const checkedCount = checkedIngredients.length;
+  const totalCount = recipe.ingredients.length;
+  const progressPct = totalCount > 0 ? Math.round((checkedCount / totalCount) * 100) : 0;
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-12">
-      {/* 1. Breadcrumb */}
-      <nav aria-label="Đường dẫn công thức" className="flex items-center gap-2 text-xs text-stone-500">
-        <button
-          type="button"
-          onClick={onBackToRecipes}
-          className="hover:text-[#B62429] transition-colors"
-        >
-          Công thức
-        </button>
-        <ChevronRight className="w-3.5 h-3.5 text-stone-400" />
-        <span className="text-[#B62429] font-medium">{recipe.categoryLabel}</span>
-        <ChevronRight className="w-3.5 h-3.5 text-stone-400" />
-        <span className="text-stone-800 font-semibold truncate max-w-[200px] sm:max-w-none">
-          {recipe.title}
-        </span>
-      </nav>
+    <div className="font-sans">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-7 sm:py-9 space-y-10">
+        {/* 1. Breadcrumb */}
+        <nav aria-label="Đường dẫn công thức" className="flex items-center gap-2 text-xs text-stone-500">
+          <button
+            type="button"
+            onClick={onBackToRecipes}
+            className="min-h-10 hover:text-[#971921] transition-colors"
+          >
+            Công thức
+          </button>
+          <ChevronRight className="w-3.5 h-3.5 text-stone-400" aria-hidden="true" />
+          <span className="text-[#971921] font-medium">{recipe.categoryLabel}</span>
+          <ChevronRight className="w-3.5 h-3.5 text-stone-400" aria-hidden="true" />
+          <span className="text-stone-800 font-semibold truncate max-w-[200px] sm:max-w-none">
+            {recipe.title}
+          </span>
+        </nav>
 
-      {/* 2. Hero Header with Image */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* Left: Recipe Image */}
-        <div className="lg:col-span-7 space-y-3">
-          <div className="relative aspect-[16/10] rounded-3xl overflow-hidden shadow-lg border border-[#EAE4DF] bg-stone-100">
-            <img
-              src={activeImage}
-              alt={recipe.title}
-              className="w-full h-full object-cover transition-all duration-300"
-            />
-            <div className="absolute top-4 left-4 bg-black/60 backdrop-blur-md text-white text-xs font-semibold px-3 py-1.5 rounded-full">
-              {recipe.categoryLabel}
-            </div>
-          </div>
-
-          {/* Optional thumbnails if multiple images exist in PDF */}
-          {galleryImages.length > 1 && (
-            <div className="flex gap-2.5 overflow-x-auto pb-1">
-              {galleryImages.map((img, i) => (
-                <button
-                  key={i}
-                  type="button"
-                  onClick={() => setActiveImage(img)}
-                  className={`relative w-20 h-14 rounded-xl overflow-hidden border-2 transition-all shrink-0 ${
-                    activeImage === img
-                      ? 'border-[#B62429] ring-2 ring-[#B62429]/20'
-                      : 'border-stone-200 opacity-70 hover:opacity-100'
-                  }`}
-                >
-                  <img src={img} alt={`${recipe.title} ${i + 1}`} className="w-full h-full object-cover" />
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Right: Recipe Header Details & Actions */}
-        <div className="lg:col-span-5 space-y-6">
-          <div>
-            <div className="inline-block text-xs font-semibold text-[#B62429] bg-[#FFF8F3] px-3 py-1 rounded-md mb-2">
-              🌱 Sản phẩm VIORA: {recipe.productName}
+        {/* 2. Intro: Image Left + Info Right */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start">
+          {/* Left: Recipe Image (no overlay badge) */}
+          <div className="lg:col-span-6 space-y-3">
+            <div className="aspect-[16/10] rounded-2xl overflow-hidden bg-[#FAF2E9]">
+              <img
+                src={activeImage}
+                alt={recipe.title}
+                className="w-full h-full object-cover transition-all duration-300"
+              />
             </div>
 
-            <h1 className="font-serif text-2xl sm:text-3xl font-extrabold text-stone-900 leading-snug">
-              {recipe.title}
-            </h1>
-          </div>
-
-          <p className="text-stone-600 text-sm leading-relaxed">
-            {recipe.description}
-          </p>
-
-          {/* Quick Info Grid */}
-          <div className="grid grid-cols-3 gap-3 bg-[#FFF8F3] p-4 rounded-2xl border border-[#EAE4DF]">
-            <div className="text-center">
-              <span className="text-xs text-stone-500 block mb-1">Chuẩn bị</span>
-              <span className="font-bold text-stone-800 text-xs sm:text-sm">{recipe.prepTime}</span>
-            </div>
-            <div className="text-center border-x border-[#EAE4DF]">
-              <span className="text-xs text-stone-500 block mb-1">Nấu & hoàn thiện</span>
-              <span className="font-bold text-stone-800 text-xs sm:text-sm">{recipe.cookTime}</span>
-            </div>
-            <div className="text-center">
-              <span className="text-xs text-stone-500 block mb-1">Khẩu phần</span>
-              <span className="font-bold text-stone-800 text-xs sm:text-sm">{recipe.servings}</span>
-            </div>
-          </div>
-
-          {/* Action Buttons */}
-          <div className="flex flex-col sm:flex-row gap-3 pt-2">
-            <button
-              type="button"
-              onClick={(e) => onToggleSave(recipe.id, e)}
-              className={`flex-1 flex items-center justify-center gap-2 font-semibold text-sm py-3.5 px-4 rounded-xl shadow-sm transition-all ${
-                isSaved
-                  ? 'bg-[#B62429] text-white hover:bg-[#8F1B20]'
-                  : 'bg-white text-stone-800 border border-[#EAE4DF] hover:border-[#B62429] hover:text-[#B62429]'
-              }`}
-            >
-              <Bookmark className={`w-4 h-4 ${isSaved ? 'fill-current' : ''}`} />
-              <span>{isSaved ? 'Đã lưu công thức' : 'Lưu vào sổ tay'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => onAskAiAboutDish(recipe)}
-              className="flex-1 flex items-center justify-center gap-2 bg-[#FFF8F3] hover:bg-stone-100 text-[#B62429] border border-[#B62429]/30 font-semibold text-sm py-3.5 px-4 rounded-xl transition-all"
-            >
-              <Bot className="w-4 h-4" />
-              <span>Hỏi Trợ lý VIORA</span>
-            </button>
-          </div>
-
-          {/* Tags */}
-          <div className="flex flex-wrap gap-1.5 pt-2">
-            {recipe.tags.map((t, idx) => (
-              <span key={idx} className="text-[11px] bg-stone-100 text-stone-600 px-2.5 py-1 rounded-md">
-                #{t}
-              </span>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      {/* 3. Main Recipe Body: Ingredients & Steps */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
-        {/* Ingredients Checklist (Left) */}
-        <div className="lg:col-span-5 bg-[#FFF8F3]/60 p-6 sm:p-8 rounded-3xl border border-[#EAE4DF] space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="font-bold text-stone-900 text-lg flex items-center gap-2">
-              <ChefHat className="w-5 h-5 text-[#B62429]" />
-              <span>Nguyên liệu chuẩn bị</span>
-            </h2>
-            <span className="text-xs text-stone-500">({recipe.ingredients.length} mục)</span>
-          </div>
-
-          <p className="text-xs text-stone-500">
-            Mẹo: Nhấn vào nguyên liệu để đánh dấu những thứ bạn đã có sẵn trong bếp.
-          </p>
-
-          <ul className="space-y-2.5 pt-2">
-            {recipe.ingredients.map((ing, idx) => {
-              const isChecked = checkedIngredients.includes(idx);
-              return (
-                <li
-                  key={idx}
-                  onClick={() => toggleIngredientCheck(idx)}
-                  className={`flex items-start justify-between gap-3 p-3 rounded-xl border transition-all cursor-pointer select-none text-xs sm:text-sm ${
-                    isChecked
-                      ? 'bg-emerald-50/80 border-emerald-200 text-stone-500 line-through'
-                      : 'bg-white border-[#EAE4DF] text-stone-800 hover:border-[#B62429]/40'
-                  }`}
-                >
-                  <div className="flex items-start gap-2.5">
-                    <span
-                      className={`w-4 h-4 rounded mt-0.5 flex items-center justify-center shrink-0 border ${
-                        isChecked
-                          ? 'bg-emerald-600 border-emerald-600 text-white'
-                          : 'border-stone-300 bg-white'
-                      }`}
-                    >
-                      {isChecked && <CheckCircle2 className="w-3.5 h-3.5" />}
-                    </span>
-                    <span className="font-medium">{ing.name}</span>
-                  </div>
-                  <span className="text-xs text-[#B62429] font-semibold shrink-0">{ing.amount}</span>
-                </li>
-              );
-            })}
-          </ul>
-
-          {/* Featured Product Callout */}
-          {product && (
-            <div className="mt-6 pt-6 border-t border-[#EAE4DF]">
-              <span className="text-[11px] font-bold text-[#B62429] uppercase tracking-wider block mb-2">
-                Sản phẩm khuyên dùng cho món này
-              </span>
-              <div
-                onClick={() => onSelectProduct(product.id)}
-                className="bg-white p-4 rounded-2xl border border-[#EAE4DF] hover:border-[#B62429] flex items-center gap-3 cursor-pointer shadow-sm group transition-all"
-              >
-                <img
-                  src={product.image}
-                  alt={product.name}
-                  className="w-14 h-14 object-contain bg-[#FFF8F3] rounded-xl p-1 shrink-0"
-                />
-                <div className="flex-1 min-w-0">
-                  <div className="font-bold text-xs sm:text-sm text-stone-900 group-hover:text-[#B62429] truncate">
-                    {product.name}
-                  </div>
-                  <div className="text-xs text-stone-500">{product.spec} • {product.expectedPriceFormatted}</div>
-                </div>
-                <ArrowRight className="w-4 h-4 text-[#B62429] shrink-0 group-hover:translate-x-1 transition-transform" />
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Steps and Chef Tips (Right) */}
-        <div className="lg:col-span-7 space-y-8">
-          <div>
-            <h2 className="font-bold text-stone-900 text-xl mb-6">
-              Các bước thực hiện chi tiết
-            </h2>
-
-            <div className="space-y-6">
-              {recipe.steps.map((st) => (
-                <div key={st.stepNumber} className="flex gap-4">
-                  <div className="w-8 h-8 rounded-full bg-[#B62429] text-white flex items-center justify-center font-bold text-sm shrink-0 shadow-sm mt-0.5">
-                    {st.stepNumber}
-                  </div>
-                  <div className="flex-1 bg-white p-5 rounded-2xl border border-[#EAE4DF] shadow-sm space-y-1.5">
-                    <h3 className="font-bold text-stone-900 text-sm sm:text-base">
-                      {st.title}
-                    </h3>
-                    <p className="text-stone-600 text-xs sm:text-sm leading-relaxed">
-                      {st.instruction}
-                    </p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Chef Tips */}
-          {recipe.chefTips && recipe.chefTips.length > 0 && (
-            <div className="bg-amber-50/70 border border-amber-200/80 rounded-2xl p-5 space-y-3">
-              <div className="flex items-center gap-2 text-amber-900 font-bold text-sm">
-                <Lightbulb className="w-4 h-4 text-amber-600" />
-                <span>Mẹo nhỏ từ bếp VIORA</span>
-              </div>
-              <ul className="space-y-2 text-xs sm:text-sm text-stone-700">
-                {recipe.chefTips.map((tip, idx) => (
-                  <li key={idx} className="flex items-start gap-2">
-                    <span className="text-amber-600 font-bold">•</span>
-                    <span>{tip}</span>
-                  </li>
+            {galleryImages.length > 1 && (
+              <div className="flex gap-2.5 overflow-x-auto pb-1">
+                {galleryImages.map((img, i) => (
+                  <button
+                    key={i}
+                    type="button"
+                    onClick={() => setActiveImage(img)}
+                    className={`relative w-20 h-14 rounded-xl overflow-hidden border-2 transition-all shrink-0 ${
+                      activeImage === img
+                        ? 'border-[#971921] ring-2 ring-[#971921]/20'
+                        : 'border-stone-200 opacity-70 hover:opacity-100'
+                    }`}
+                  >
+                    <img src={img} alt={`${recipe.title} ${i + 1}`} className="w-full h-full object-cover" />
+                  </button>
                 ))}
-              </ul>
-            </div>
-          )}
-
-          <div className="p-4 bg-[#FFF8F3] rounded-xl text-xs text-stone-600 border border-[#EAE4DF]">
-            Mẹo nhỏ: Bạn có thể chủ động gia giảm định lượng gia vị cho phù hợp nhất với khẩu vị của gia đình.
+              </div>
+            )}
           </div>
-        </div>
-      </div>
 
-      {/* 4. Other Recommended Recipes */}
-      {otherRecipes.length > 0 && (
-        <div className="pt-8 border-t border-[#EAE4DF] space-y-6">
-          <h2 className="font-serif text-2xl font-extrabold text-stone-900">
-            Công thức món ngon khác
-          </h2>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-6">
-            {otherRecipes.map((r) => (
-              <div
-                key={r.id}
-                onClick={() => onSelectRecipe(r.id)}
-                className="group bg-white rounded-2xl border border-[#EAE4DF] overflow-hidden hover:border-[#B62429] p-4 flex gap-4 cursor-pointer transition-all"
+          {/* Right: Recipe Header Details & Actions */}
+          <div className="lg:col-span-6 space-y-5">
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                onClick={() => onSelectProduct(recipe.productId)}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#971921] hover:underline"
               >
-                <img
-                  src={r.image}
-                  alt={r.title}
-                  className="w-20 h-20 object-cover rounded-xl shrink-0"
-                />
-                <div className="flex-1 min-w-0 flex flex-col justify-between">
-                  <div>
-                    <span className="text-[11px] font-semibold text-[#B62429] block">
-                      {r.categoryLabel}
-                    </span>
-                    <h4 className="font-bold text-stone-900 text-xs sm:text-sm group-hover:text-[#B62429] transition-colors line-clamp-2">
-                      {r.title}
-                    </h4>
-                  </div>
-                  <span className="text-xs text-stone-400 flex items-center gap-1">
-                    <Clock className="w-3 h-3" />
-                    {r.totalTime}
+                <span>Sản phẩm VIORA: {product?.name ?? recipe.productName}</span>
+                <ChevronRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+
+              <h1 className="font-sans text-2xl sm:text-3xl lg:text-[2rem] font-bold text-[#8F1B20] leading-snug">
+                {recipe.title}
+              </h1>
+
+              <p className="text-stone-700 text-sm sm:text-base leading-relaxed">
+                {recipe.description}
+              </p>
+            </div>
+
+            {/* Quick Info Stats with Icons */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-2xl bg-[#FFF8F3] p-4">
+              <div className="flex items-start gap-2.5">
+                <Clock className="w-4 h-4 text-[#971921] mt-0.5 shrink-0" aria-hidden="true" />
+                <div>
+                  <span className="text-[11px] text-stone-500 block">Chuẩn bị</span>
+                  <span className="font-semibold text-[#36231D] text-xs sm:text-sm">{times.prep}</span>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-2.5">
+                <Flame className="w-4 h-4 text-[#971921] mt-0.5 shrink-0" aria-hidden="true" />
+                <div>
+                  <span className="text-[11px] text-stone-500 block">Chế biến</span>
+                  <span className="font-semibold text-[#36231D] text-xs sm:text-sm">{times.cook}</span>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-2.5">
+                <ChefHat className="w-4 h-4 text-[#971921] mt-0.5 shrink-0" aria-hidden="true" />
+                <div>
+                  <span className="text-[11px] text-stone-500 block">Độ khó</span>
+                  <span className="font-semibold text-[#36231D] text-xs sm:text-sm">{recipe.difficulty}</span>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-2.5">
+                <Users className="w-4 h-4 text-[#971921] mt-0.5 shrink-0" aria-hidden="true" />
+                <div>
+                  <span className="text-[11px] text-stone-500 block">Khẩu phần</span>
+                  <span className="font-semibold text-[#36231D] text-xs sm:text-sm">{recipe.servings}</span>
+                </div>
+              </div>
+
+              {times.wait && (
+                <div className="col-span-2 sm:col-span-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 pt-2.5 border-t border-[#EAE4DF] text-xs">
+                  <span className="inline-flex items-center gap-1.5 text-stone-600">
+                    <Hourglass className="w-3.5 h-3.5 text-[#8A6220]" aria-hidden="true" />
+                    <span>Ướp / chờ: <strong className="text-[#36231D]">{times.wait}</strong></span>
+                  </span>
+                  <span className="text-stone-500">
+                    Thao tác: <strong className="text-[#36231D]">{times.active}</strong>
+                    <span className="mx-1.5" aria-hidden="true">·</span>
+                    Tổng (gồm chờ): <strong className="text-[#36231D]">{times.totalWithWait}</strong>
                   </span>
                 </div>
-              </div>
-            ))}
+              )}
+            </div>
+
+            {/* Action Buttons */}
+            <div className="flex flex-col sm:flex-row gap-3 pt-1">
+              <button
+                type="button"
+                onClick={(e) => onToggleSave(recipe.id, e)}
+                className={`inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-full px-5 text-sm font-semibold transition-colors ${
+                  isSaved
+                    ? 'bg-[#971921] text-white hover:bg-[#7A131A]'
+                    : 'bg-[#FFF8F3] text-[#36231D] border border-[#EAE4DF] hover:border-[#971921] hover:text-[#971921]'
+                }`}
+              >
+                <Bookmark className={`w-4 h-4 ${isSaved ? 'fill-current' : ''}`} aria-hidden="true" />
+                <span>{isSaved ? 'Đã lưu công thức' : 'Lưu vào sổ tay'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onAskAiAboutDish(recipe)}
+                className="inline-flex min-h-11 flex-1 items-center justify-center gap-2 rounded-full bg-[#FFF8F3] border border-[#971921]/30 px-5 text-sm font-semibold text-[#971921] transition-colors hover:bg-[#F7EAE0]"
+              >
+                <Bot className="w-4 h-4" aria-hidden="true" />
+                <span>Hỏi Trợ lý VIORA</span>
+              </button>
+            </div>
           </div>
         </div>
+
+        {/* 3. Main Recipe Body: Ingredients (Left / Sticky on Desktop) + Steps (Right) */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-start pt-2">
+          {/* Ingredients Checklist */}
+          <aside className="lg:col-span-5 lg:sticky lg:top-24 rounded-2xl bg-[#FFF8F3] p-6 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-sans text-lg font-bold text-[#8F1B20]">
+                Nguyên liệu chuẩn bị
+              </h2>
+              {checkedCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setCheckedIngredients([])}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#971921] hover:underline"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Đặt lại</span>
+                </button>
+              )}
+            </div>
+
+            {/* Prep Progress */}
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs text-stone-600">
+                <span>Tiến độ chuẩn bị</span>
+                <span className="font-semibold text-[#36231D]">
+                  {checkedCount}/{totalCount} mục
+                </span>
+              </div>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#EAE4DF]">
+                <div
+                  className="h-full rounded-full bg-[#971921] transition-all duration-300"
+                  style={{ width: `${progressPct}%` }}
+                />
+              </div>
+            </div>
+
+            {/* Clean Divider Checklist */}
+            <ul className="divide-y divide-[#EAE4DF]">
+              {recipe.ingredients.map((ing, idx) => {
+                const isChecked = checkedIngredients.includes(idx);
+                return (
+                  <li key={idx}>
+                    <label className="flex items-start justify-between gap-3 py-2.5 cursor-pointer select-none text-sm">
+                      <span className="flex items-start gap-2.5 min-w-0">
+                        <input
+                          type="checkbox"
+                          checked={isChecked}
+                          onChange={() => toggleIngredientCheck(idx)}
+                          className="sr-only"
+                        />
+                        <span
+                          aria-hidden="true"
+                          className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+                            isChecked
+                              ? 'border-[#971921] bg-[#971921] text-white'
+                              : 'border-stone-300 bg-white'
+                          }`}
+                        >
+                          {isChecked && <Check className="h-3 w-3" />}
+                        </span>
+                        <span
+                          className={`font-medium transition-colors ${
+                            isChecked ? 'text-stone-400 line-through' : 'text-[#36231D]'
+                          }`}
+                        >
+                          {ing.name}
+                        </span>
+                      </span>
+                      <span className="shrink-0 text-right text-xs sm:text-sm font-semibold text-[#971921]">
+                        {ing.amount}
+                      </span>
+                    </label>
+                  </li>
+                );
+              })}
+            </ul>
+
+            {/* Compact Product Link (no price) */}
+            {product && (
+              <div className="pt-3 border-t border-[#EAE4DF]">
+                <button
+                  type="button"
+                  onClick={() => onSelectProduct(product.id)}
+                  className="flex w-full items-center gap-3 rounded-xl bg-white/80 p-3 text-left transition-colors hover:bg-white group"
+                >
+                  <img
+                    src={product.image}
+                    alt={product.name}
+                    className="h-11 w-11 shrink-0 rounded-lg object-cover"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-xs sm:text-sm font-semibold text-[#36231D] group-hover:text-[#971921]">
+                      {product.name}
+                    </div>
+                    <div className="text-xs text-stone-500">
+                      {product.spec.replace(/^Khối lượng tịnh:\s*/i, '')}
+                    </div>
+                  </div>
+                  <ArrowRight className="h-4 w-4 shrink-0 text-[#971921] transition-transform group-hover:translate-x-0.5" />
+                </button>
+              </div>
+            )}
+          </aside>
+
+          {/* Steps & Unified Chef Tips */}
+          <div className="lg:col-span-7 space-y-8">
+            <div>
+              <h2 className="font-sans text-xl font-bold text-[#8F1B20] mb-4">
+                Các bước thực hiện
+              </h2>
+
+              <ol className="divide-y divide-[#EAE4DF]">
+                {recipe.steps.map((st) => (
+                  <li key={st.stepNumber} className="flex gap-4 py-5 first:pt-2 last:pb-2">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#971921] text-sm font-bold text-white mt-0.5">
+                      {st.stepNumber}
+                    </div>
+                    <div className="flex-1 space-y-1.5">
+                      <h3 className="font-sans text-base font-semibold text-[#36231D]">
+                        {st.title}
+                      </h3>
+                      <p className="text-sm sm:text-[15px] text-stone-700 leading-[1.75]">
+                        {st.instruction}
+                      </p>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            </div>
+
+            {/* Unified Mẹo nhỏ từ bếp VIORA */}
+            {recipe.chefTips && recipe.chefTips.length > 0 && (
+              <div className="rounded-2xl bg-[#FFF8EC] border border-[#C89B3C]/25 p-5 sm:p-6 space-y-3">
+                <div className="flex items-center gap-2 font-sans text-sm sm:text-base font-bold text-[#8A6220]">
+                  <Lightbulb className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>Mẹo nhỏ từ bếp VIORA</span>
+                </div>
+                <ul className="space-y-2 text-sm text-stone-700 leading-relaxed">
+                  {recipe.chefTips.map((tip, idx) => (
+                    <li key={idx} className="flex items-start gap-2.5">
+                      <span className="mt-2 h-1.5 w-1.5 shrink-0 rounded-full bg-[#8A6220]" />
+                      <span>{tip}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* 4. Related Recipes */}
+      {otherRecipes.length > 0 && (
+        <section className="border-t border-[#EAE4DF] bg-[#FFF8F3]/60 py-11 sm:py-12">
+          <div className="shop-container">
+            <div className="mx-auto max-w-xl text-center">
+              <h2 className="font-sans text-2xl font-bold tracking-tight text-[#971921] sm:text-3xl">
+                Khám phá thêm món ngon
+              </h2>
+            </div>
+
+            <div className="mx-auto mt-8 grid max-w-5xl grid-cols-1 gap-6 sm:grid-cols-3">
+              {otherRecipes.map((r) => (
+                <RecipeCard
+                  key={r.id}
+                  recipe={r}
+                  isSaved={savedRecipeIds.includes(r.id)}
+                  onToggleSave={onToggleSave}
+                  onSelect={onSelectRecipe}
+                />
+              ))}
+            </div>
+
+            <div className="mt-9 text-center">
+              <a href="/cong-thuc" className="viora-home-recipe-all">
+                <span>Xem tất cả công thức</span>
+                <MoveRight size={18} aria-hidden="true" />
+              </a>
+            </div>
+          </div>
+        </section>
       )}
     </div>
   );
 };
+
+

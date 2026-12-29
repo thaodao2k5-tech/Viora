@@ -7,7 +7,7 @@ export const ARTICLES: Article[] = [
     category: 'kien-thuc',
     categoryLabel: 'Kiến thức về gấc',
     slug: 'sac-do-trai-gac-va-duong-chat-tu-nhien',
-    image: '/assets/recipes/sinh-to-gac-xoai.jpg',
+    image: '/assets/viora/article-gac-fruit.jpg',
     summary:
       'Tìm hiểu nguồn gốc sắc đỏ thắm đặc trưng của trái gấc tự nhiên, sự dồi dào của hợp chất beta-carotene, lycopene và cách cơ thể hấp thu tối ưu.',
     date: '24/10/2026',
@@ -43,7 +43,7 @@ export const ARTICLES: Article[] = [
     category: 'nau-an',
     categoryLabel: 'Ứng dụng nấu ăn',
     slug: 'meo-do-xoi-gac-len-mau-do-tuoi',
-    image: '/assets/recipes/xoi-gac-nuoc-cot-dua.jpg',
+    image: '/assets/viora/article-xoi-gac-prep.jpg',
     summary:
       'Bí quyết nhỏ từ gian bếp truyền thống: Tại sao nên bóp thịt gấc cùng một chút rượu trắng trước khi trộn nếp và thời điểm rưới nước cốt dừa lý tưởng.',
     date: '18/10/2026',
